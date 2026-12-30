@@ -98,7 +98,8 @@ export class CloudRecordStore {
       !cloudStorage ||
       typeof cloudStorage.getKeys !== "function" ||
       typeof cloudStorage.getItems !== "function" ||
-      typeof cloudStorage.setItem !== "function"
+      typeof cloudStorage.setItem !== "function" ||
+      typeof cloudStorage.removeItem !== "function"
     ) {
       throw new CloudStoreError("CloudStorage недоступен в этом Telegram.");
     }
@@ -172,12 +173,6 @@ export class CloudRecordStore {
       });
     }
 
-    records.forEach((record, index) => {
-      if (record.n !== index + 1) {
-        throw new CloudStoreError("Записи CloudStorage идут не по порядку.");
-      }
-    });
-
     this.records = records;
     this.loaded = true;
     return this.snapshot;
@@ -189,23 +184,38 @@ export class CloudRecordStore {
       throw new GoalReachedError();
     }
 
-    const number = this.total + 1;
-    const record = createRecord(number, this.now());
+    const used = new Set(this.records.map((record) => record.n));
+    let slot = 1;
+    while (used.has(slot)) {
+      slot += 1;
+    }
+    const record = createRecord(slot, this.now());
     const raw = JSON.stringify(record);
     if (raw.length > MAX_RECORD_VALUE_LENGTH) {
       throw new CloudStoreError("Новая запись не помещается в CloudStorage.");
     }
 
-    await this.call("setItem", recordKey(number), raw);
+    await this.call("setItem", recordKey(slot), raw);
     this.records.push(record);
+    this.records.sort((left, right) => left.n - right.n);
     return { ...record };
+  }
+
+  async remove(slot) {
+    this.assertLoaded();
+    const index = this.records.findIndex((record) => record.n === slot);
+    if (index === -1) {
+      throw new CloudStoreError("Запись для удаления не найдена.");
+    }
+    await this.call("removeItem", recordKey(slot));
+    this.records.splice(index, 1);
   }
 
   async saveNote(number, text) {
     this.assertLoaded();
-    const index = number - 1;
+    const index = this.records.findIndex((record) => record.n === number);
     const record = this.records[index];
-    if (!record || record.n !== number) {
+    if (!record) {
       throw new CloudStoreError(`Запись №${number} не найдена.`);
     }
 

@@ -94,12 +94,20 @@
           </button>
         </div>
 
-        <button class="button button--outline button--small" id="csv-button" type="button">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 4v11M8 11l4 4 4-4M5 20h14" />
-          </svg>
-          <span>Выгрузить CSV</span>
-        </button>
+        <div class="actions__row">
+          <button class="button button--outline button--small" id="journal-button" type="button">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 7h11M8 12h11M8 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01" />
+            </svg>
+            <span>Журнал</span>
+          </button>
+          <button class="button button--outline button--small" id="csv-button" type="button">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 4v11M8 11l4 4 4-4M5 20h14" />
+            </svg>
+            <span>Выгрузить CSV</span>
+          </button>
+        </div>
       </section>
 
       <p class="privacy-note">
@@ -123,6 +131,13 @@
       <p class="eyebrow" id="after-eyebrow">Отказ записан</p>
       <h2 class="sheet__title" id="after-title">Отказ №1 записан</h2>
       <p class="sheet__detail" id="after-detail"></p>
+
+      <button class="button button--undo button--block" id="undo-add" type="button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6v1" />
+        </svg>
+        <span id="undo-add-label">Отменить добавление</span>
+      </button>
 
       <form id="note-form" novalidate>
         <div class="field-top">
@@ -179,6 +194,22 @@
       <p class="sheet__note" id="stat-note"></p>
     </dialog>
 
+    <dialog class="sheet" id="journal-dialog" aria-labelledby="journal-title">
+      <div class="sheet__handle" aria-hidden="true"></div>
+      <button class="sheet__close" type="button" data-close aria-label="Закрыть">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+      <p class="eyebrow">Твои записи</p>
+      <h2 class="sheet__title" id="journal-title">Журнал</h2>
+      <p class="sheet__detail" id="journal-summary"></p>
+      <p class="journal-empty" id="journal-empty" hidden>
+        Записей пока нет. Первый отказ появится здесь.
+      </p>
+      <ol class="journal-list" id="journal-list"></ol>
+    </dialog>
+
     <dialog class="sheet" id="csv-dialog" aria-labelledby="csv-title">
       <div class="sheet__handle" aria-hidden="true"></div>
       <button class="sheet__close" type="button" data-close aria-label="Закрыть">
@@ -209,6 +240,25 @@
         aria-label="CSV для ручного копирования"
         hidden
       ></textarea>
+    </dialog>
+
+    <dialog class="sheet" id="remove-dialog" aria-labelledby="remove-title">
+      <div class="sheet__handle" aria-hidden="true"></div>
+      <button class="sheet__close" type="button" data-close aria-label="Закрыть">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+      <p class="eyebrow">Изменить счёт</p>
+      <h2 class="sheet__title" id="remove-title">Убрать отказ из счёта?</h2>
+      <p class="sheet__detail" id="remove-detail"></p>
+      <p class="field-error" id="remove-error" role="alert" hidden></p>
+      <button class="button button--primary button--block" id="confirm-remove" type="button">
+        Убрать из счёта
+      </button>
+      <button class="button button--soft button--block" id="cancel-remove" type="button">
+        Оставить отказ
+      </button>
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>

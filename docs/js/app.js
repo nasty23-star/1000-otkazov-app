@@ -5,6 +5,8 @@ import {
   confirmationFor,
   countCharacters,
   exportFilename,
+  formatMoscow,
+  orderedRecords,
   shareText,
   statsFor,
   validateNote,
@@ -42,6 +44,7 @@ const elements = {
   addLabel: byId("add-label"),
   statsButton: byId("stats-button"),
   shareButton: byId("share-button"),
+  journalButton: byId("journal-button"),
   csvButton: byId("csv-button"),
   afterDialog: byId("after-dialog"),
   celebration: byId("celebration"),
@@ -56,24 +59,39 @@ const elements = {
   noteError: byId("note-error"),
   noteSave: byId("note-save"),
   noteSkip: byId("note-skip"),
+  undoAdd: byId("undo-add"),
+  undoAddLabel: byId("undo-add-label"),
   statsDialog: byId("stats-dialog"),
   statTotal: byId("stat-total"),
   statRemaining: byId("stat-remaining"),
   statNext: byId("stat-next"),
   statNote: byId("stat-note"),
+  journalDialog: byId("journal-dialog"),
+  journalSummary: byId("journal-summary"),
+  journalEmpty: byId("journal-empty"),
+  journalList: byId("journal-list"),
   csvDialog: byId("csv-dialog"),
   csvSummary: byId("csv-summary"),
   downloadCsv: byId("download-csv"),
   copyCsv: byId("copy-csv"),
   csvFeedback: byId("csv-feedback"),
   csvFallback: byId("csv-fallback"),
+  removeDialog: byId("remove-dialog"),
+  removeDetail: byId("remove-detail"),
+  removeError: byId("remove-error"),
+  confirmRemove: byId("confirm-remove"),
+  cancelRemove: byId("cancel-remove"),
   toast: byId("toast"),
 };
 
 let store = null;
 let adding = false;
 let savingNote = false;
+let undoingAdd = false;
 let currentAfterRecord = null;
+let currentAfterNumber = null;
+let removalSlot = null;
+let removing = false;
 let toastTimer = null;
 
 setupTelegram(webApp);
@@ -126,17 +144,29 @@ function wireEvents() {
   elements.addButton.addEventListener("click", handleAdd);
   elements.statsButton.addEventListener("click", openStats);
   elements.shareButton.addEventListener("click", handleShare);
+  elements.journalButton.addEventListener("click", openJournal);
   elements.csvButton.addEventListener("click", openCsvDialog);
   elements.noteInput.addEventListener("input", handleNoteInput);
   elements.noteForm.addEventListener("submit", handleNoteSubmit);
   elements.noteSkip.addEventListener("click", () => closeAfterDialog());
+  elements.undoAdd.addEventListener("click", handleUndoAdd);
   elements.downloadCsv.addEventListener("click", handleDownloadCsv);
   elements.copyCsv.addEventListener("click", handleCopyCsv);
+  elements.journalList.addEventListener("click", handleJournalClick);
+  elements.confirmRemove.addEventListener("click", handleConfirmRemove);
+  elements.cancelRemove.addEventListener("click", () => {
+    if (!removing) {
+      elements.removeDialog.close();
+    }
+  });
 
   for (const button of document.querySelectorAll("[data-close]")) {
     button.addEventListener("click", () => {
       const dialog = button.closest("dialog");
-      if (dialog === elements.afterDialog && savingNote) {
+      if (
+        (dialog === elements.afterDialog && isAfterBusy()) ||
+        (dialog === elements.removeDialog && removing)
+      ) {
         return;
       }
       dialog?.close();
@@ -148,7 +178,10 @@ function wireEvents() {
       if (event.target !== dialog) {
         return;
       }
-      if (dialog === elements.afterDialog && savingNote) {
+      if (
+        (dialog === elements.afterDialog && isAfterBusy()) ||
+        (dialog === elements.removeDialog && removing)
+      ) {
         return;
       }
       const bounds = dialog.getBoundingClientRect();
@@ -164,13 +197,28 @@ function wireEvents() {
   }
 
   elements.afterDialog.addEventListener("cancel", (event) => {
-    if (savingNote) {
+    if (isAfterBusy()) {
+      event.preventDefault();
+    }
+  });
+  elements.removeDialog.addEventListener("cancel", (event) => {
+    if (removing) {
       event.preventDefault();
     }
   });
   elements.afterDialog.addEventListener("close", () => {
     currentAfterRecord = null;
+    currentAfterNumber = null;
     resetAfterDialog();
+  });
+  elements.removeDialog.addEventListener("close", () => {
+    removalSlot = null;
+    removing = false;
+    elements.removeError.hidden = true;
+    elements.removeError.textContent = "";
+    elements.confirmRemove.disabled = false;
+    elements.cancelRemove.disabled = false;
+    elements.confirmRemove.textContent = "Убрать из счёта";
   });
   elements.csvDialog.addEventListener("close", () => {
     elements.csvFallback.hidden = true;
@@ -229,13 +277,14 @@ async function handleAdd() {
     render();
   }
   if (addedRecord) {
-    openAfterDialog(addedRecord);
+    openAfterDialog(addedRecord, store.total);
   }
 }
 
-function openAfterDialog(record) {
+function openAfterDialog(record, number) {
   currentAfterRecord = record;
-  const copy = confirmationFor(record.n);
+  currentAfterNumber = number;
+  const copy = confirmationFor(number);
   elements.afterEyebrow.textContent = copy.eyebrow;
   elements.afterTitle.textContent = copy.title;
   elements.afterDetail.textContent = copy.detail;
@@ -258,22 +307,37 @@ function openAfterDialog(record) {
   showDialog(elements.afterDialog);
 }
 
-function resetAfterDialog() {
+function isAfterBusy() {
+  return savingNote || undoingAdd;
+}
+
+function setAfterBusy(busy) {
+  elements.noteInput.disabled = busy;
+  elements.noteSave.disabled = busy;
+  elements.noteSkip.disabled = busy;
+  elements.undoAdd.disabled = busy;
+}
+
+function finishAfterBusy() {
   savingNote = false;
+  undoingAdd = false;
+  setAfterBusy(false);
+  elements.noteSave.textContent = "Сохранить обстоятельства";
+  elements.undoAddLabel.textContent = "Отменить добавление";
+}
+
+function resetAfterDialog() {
+  finishAfterBusy();
   elements.noteInput.value = "";
-  elements.noteInput.disabled = false;
   elements.noteInput.removeAttribute("aria-invalid");
   elements.noteError.textContent = "";
   elements.noteError.hidden = true;
   elements.noteCount.classList.remove("is-over");
   elements.noteCount.textContent = `0 / ${MAX_NOTE_LENGTH}`;
-  elements.noteSave.disabled = false;
-  elements.noteSkip.disabled = false;
-  elements.noteSave.textContent = "Сохранить обстоятельства";
 }
 
 function closeAfterDialog() {
-  if (!savingNote) {
+  if (!isAfterBusy()) {
     elements.afterDialog.close();
   }
 }
@@ -288,11 +352,12 @@ function handleNoteInput() {
 
 async function handleNoteSubmit(event) {
   event.preventDefault();
-  if (!store || !currentAfterRecord || savingNote) {
+  if (!store || !currentAfterRecord || isAfterBusy()) {
     return;
   }
 
   const record = currentAfterRecord;
+  const number = currentAfterNumber;
   const validation = validateNote(record, elements.noteInput.value);
   if (!validation.ok) {
     showNoteError(validation.message);
@@ -300,19 +365,18 @@ async function handleNoteSubmit(event) {
   }
 
   savingNote = true;
-  elements.noteSave.disabled = true;
-  elements.noteSkip.disabled = true;
+  setAfterBusy(true);
   elements.noteSave.textContent = "Сохраняю…";
   elements.noteError.hidden = true;
 
   try {
     await store.saveNote(record.n, validation.text);
-    savingNote = false;
     elements.afterDialog.close();
-    showToast(`Обстоятельства для отказа №${record.n} сохранены.`);
+    showToast(`Обстоятельства для отказа №${number} сохранены.`);
   } catch (error) {
     console.error(error);
     savingNote = false;
+    setAfterBusy(false);
     showNoteError(
       error instanceof NoteValidationError
         ? error.message
@@ -320,19 +384,50 @@ async function handleNoteSubmit(event) {
     );
   } finally {
     if (elements.afterDialog.open) {
-      savingNote = false;
-      elements.noteSave.disabled = false;
-      elements.noteSkip.disabled = false;
-      elements.noteSave.textContent = "Сохранить обстоятельства";
+      finishAfterBusy();
     }
   }
 }
 
-function showNoteError(message) {
+async function handleUndoAdd() {
+  if (!store || !currentAfterRecord || isAfterBusy()) {
+    return;
+  }
+
+  const record = currentAfterRecord;
+  undoingAdd = true;
+  setAfterBusy(true);
+  elements.undoAddLabel.textContent = "Отменяю…";
+  elements.noteError.hidden = true;
+
+  try {
+    await store.remove(record.n);
+    elements.afterDialog.close();
+    render();
+    showToast("Добавление отменено. Отказ убран из счёта.");
+  } catch (error) {
+    console.error(error);
+    finishAfterBusy();
+    showAfterError(
+      "Не удалось отменить добавление. Проверь соединение и попробуй ещё раз.",
+    );
+    elements.undoAdd.focus();
+  }
+}
+
+function showAfterError(message, { invalidNote = false } = {}) {
   elements.noteError.textContent = message;
   elements.noteError.hidden = false;
-  elements.noteInput.setAttribute("aria-invalid", "true");
-  elements.noteInput.focus();
+  if (invalidNote) {
+    elements.noteInput.setAttribute("aria-invalid", "true");
+    elements.noteInput.focus();
+  } else {
+    elements.noteInput.removeAttribute("aria-invalid");
+  }
+}
+
+function showNoteError(message) {
+  showAfterError(message, { invalidNote: true });
 }
 
 function openStats() {
@@ -349,6 +444,125 @@ function openStats() {
     ? "Цель 1000 достигнута. Можно выгрузить записи в CSV и поделиться результатом."
     : "Каждый десятый отказ — маленькая отметка. На 1000 — финиш.";
   showDialog(elements.statsDialog);
+}
+
+function openJournal() {
+  if (!store) {
+    return;
+  }
+  renderJournal();
+  showDialog(elements.journalDialog);
+}
+
+function renderJournal() {
+  const ordered = orderedRecords(store.snapshot);
+  const count = ordered.length;
+  elements.journalSummary.hidden = count === 0;
+  elements.journalSummary.textContent = `${count} ${recordWord(count)}. Если ответ в итоге оказался положительным, такой отказ можно убрать из счёта.`;
+  elements.journalEmpty.hidden = count !== 0;
+  elements.journalList.replaceChildren();
+
+  const newestFirst = ordered
+    .map((record, index) => ({ record, number: index + 1 }))
+    .reverse();
+  for (const { record, number } of newestFirst) {
+    const item = document.createElement("li");
+    item.className = "journal-item";
+
+    const body = document.createElement("div");
+    const meta = document.createElement("div");
+    meta.className = "journal-item__meta";
+    const numberLabel = document.createElement("span");
+    numberLabel.className = "journal-item__number";
+    numberLabel.textContent = `№ ${number}`;
+    const time = document.createElement("time");
+    time.dateTime = record.at;
+    time.textContent = formatMoscow(record.at);
+    meta.append(numberLabel, time);
+
+    const note = document.createElement("p");
+    note.className = record.note ? "journal-item__note" : "journal-item__no-note";
+    note.textContent = record.note || "Без обстоятельств";
+    body.append(meta, note);
+
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.className = "journal-item__remove";
+    removeButton.dataset.removeSlot = String(record.n);
+    removeButton.textContent = "Убрать";
+    removeButton.setAttribute(
+      "aria-label",
+      `Убрать отказ №${number} из счёта`,
+    );
+
+    item.append(body, removeButton);
+    elements.journalList.append(item);
+  }
+}
+
+function handleJournalClick(event) {
+  const button = event.target.closest?.("button[data-remove-slot]");
+  if (!button) {
+    return;
+  }
+  const slot = Number(button.dataset.removeSlot);
+  if (Number.isInteger(slot)) {
+    openRemoveDialog(slot);
+  }
+}
+
+function openRemoveDialog(slot) {
+  if (!store) {
+    return;
+  }
+  const ordered = orderedRecords(store.snapshot);
+  const index = ordered.findIndex((record) => record.n === slot);
+  if (index === -1) {
+    showToast("Эта запись уже удалена.");
+    renderJournal();
+    return;
+  }
+
+  removalSlot = slot;
+  const record = ordered[index];
+  elements.removeDetail.textContent =
+    `Запись №${index + 1} от ${formatMoscow(record.at)} будет удалена из журнала. ` +
+    "Счёт уменьшится на 1. Обстоятельства этой записи тоже будут удалены.";
+  elements.removeError.hidden = true;
+  elements.removeError.textContent = "";
+  elements.confirmRemove.disabled = false;
+  elements.cancelRemove.disabled = false;
+  elements.confirmRemove.textContent = "Убрать из счёта";
+  showDialog(elements.removeDialog);
+}
+
+async function handleConfirmRemove() {
+  if (!store || removalSlot === null || removing) {
+    return;
+  }
+  removing = true;
+  elements.confirmRemove.disabled = true;
+  elements.cancelRemove.disabled = true;
+  elements.confirmRemove.textContent = "Убираю…";
+  elements.removeError.hidden = true;
+
+  try {
+    await store.remove(removalSlot);
+    removing = false;
+    elements.removeDialog.close();
+    elements.journalDialog.close();
+    render();
+    showToast("Отказ убран из счёта.");
+  } catch (error) {
+    console.error(error);
+    removing = false;
+    elements.confirmRemove.disabled = false;
+    elements.cancelRemove.disabled = false;
+    elements.confirmRemove.textContent = "Убрать из счёта";
+    elements.removeError.textContent =
+      "Не удалось убрать отказ. Проверь соединение и попробуй ещё раз.";
+    elements.removeError.hidden = false;
+  }
 }
 
 function handleShare() {

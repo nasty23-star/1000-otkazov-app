@@ -17,6 +17,7 @@ class FakeCloudStorage {
     this.asObject = asObject;
     this.calls = [];
     this.failNextSet = false;
+    this.failNextRemove = false;
     this.omitKeys = new Set();
   }
 
@@ -46,6 +47,19 @@ class FakeCloudStorage {
         return;
       }
       this.data.set(key, value);
+      callback(null, true);
+    });
+  }
+
+  removeItem(key, callback) {
+    this.calls.push(["removeItem", key]);
+    queueMicrotask(() => {
+      if (this.failNextRemove) {
+        this.failNextRemove = false;
+        callback("storage is unavailable");
+        return;
+      }
+      this.data.delete(key);
       callback(null, true);
     });
   }
@@ -187,17 +201,65 @@ test("неизвестные ключи CloudStorage не считаются о�
   assert.equal(store.total, 0);
 });
 
-test("пропуск в нумерации считается повреждением данных", async () => {
+test("после удаления свободный ключ используется повторно", async () => {
   const fake = new FakeCloudStorage();
-  seed(fake, 1);
-  fake.data.set(
-    "r0003",
-    JSON.stringify({ n: 3, at: NOW.toISOString(), note: null }),
-  );
+  seed(fake, 3);
   const store = makeStore(fake);
+  await store.load();
 
-  await assert.rejects(() => store.load(), CloudStoreError);
-  assert.equal(store.total, 0);
+  await store.remove(2);
+
+  assert.equal(store.total, 2);
+  assert.deepEqual(
+    store.snapshot.map((record) => record.n),
+    [1, 3],
+  );
+  assert.equal(fake.data.has("r0002"), false);
+
+  const reopened = makeStore(fake);
+  await reopened.load();
+  assert.deepEqual(
+    reopened.snapshot.map((record) => record.n),
+    [1, 3],
+  );
+  const replacement = await reopened.add();
+  assert.equal(replacement.n, 2);
+  assert.equal(reopened.total, 3);
+
+  await reopened.saveNote(2, "это уже другая запись");
+  const finalCheck = makeStore(fake);
+  await finalCheck.load();
+  assert.equal(
+    finalCheck.snapshot.find((record) => record.n === 2).note,
+    "это уже другая запись",
+  );
+});
+
+test("ошибка удаления не меняет локальный список", async () => {
+  const fake = new FakeCloudStorage();
+  seed(fake, 2);
+  const store = makeStore(fake);
+  await store.load();
+  fake.failNextRemove = true;
+
+  await assert.rejects(() => store.remove(1), CloudStoreError);
+
+  assert.equal(store.total, 2);
+  assert.equal(fake.data.has("r0001"), true);
+});
+
+test("после удаления можно снова достичь 1000", async () => {
+  const fake = new FakeCloudStorage();
+  seed(fake, 999);
+  const store = makeStore(fake);
+  await store.load();
+  await store.add();
+  await store.remove(500);
+
+  const replacement = await store.add();
+
+  assert.equal(replacement.n, 500);
+  assert.equal(store.total, 1000);
 });
 
 test("неполный ответ CloudStorage не превращается в ложные записи", async () => {

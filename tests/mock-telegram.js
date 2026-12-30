@@ -62,6 +62,17 @@
           callback(null, true);
         }, 1);
       },
+      removeItem(key, callback) {
+        window.setTimeout(() => {
+          if (window.__failCloudRemove) {
+            window.__failCloudRemove = false;
+            callback("storage is unavailable");
+            return;
+          }
+          localStorage.removeItem(`${PREFIX}${key}`);
+          callback(null, true);
+        }, 1);
+      },
     },
   };
 

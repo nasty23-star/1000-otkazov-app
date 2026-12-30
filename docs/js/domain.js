@@ -100,6 +100,13 @@ export function createRecord(number, now = new Date()) {
   };
 }
 
+export function orderedRecords(records) {
+  return [...records].sort(
+    (left, right) =>
+      left.at.localeCompare(right.at) || left.n - right.n,
+  );
+}
+
 export function validateNote(record, text) {
   if (typeof text !== "string" || text.trim() === "") {
     return {
@@ -156,13 +163,11 @@ function escapeCsvValue(value) {
 
 export function buildCsv(records) {
   const header = ["Номер", "Когда записан (Москва)", "Обстоятельства"];
-  const rows = [...records]
-    .sort((left, right) => left.n - right.n)
-    .map((record) => [
-      record.n,
-      formatMoscow(record.at),
-      record.note ?? "",
-    ]);
+  const rows = orderedRecords(records).map((record, index) => [
+    index + 1,
+    formatMoscow(record.at),
+    record.note ?? "",
+  ]);
   const lines = [header, ...rows].map((row) =>
     row.map(escapeCsvValue).join(";"),
   );

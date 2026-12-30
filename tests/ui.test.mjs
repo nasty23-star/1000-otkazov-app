@@ -226,6 +226,84 @@ test("CSV скачивается, а «Поделиться» открывает
   }
 });
 
+test("ошибочно добавленный отказ можно отменить сразу", async () => {
+  const { context, page } = await openPage();
+  try {
+    await page.locator("#add-button").click();
+    await waitOpen(page, "after-dialog");
+    assert.equal(await page.locator("#total").textContent(), "1");
+
+    await page.locator("#undo-add").click();
+    await waitClosed(page, "after-dialog");
+    await page.waitForSelector("#toast.is-visible");
+
+    assert.equal(await page.locator("#total").textContent(), "0");
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("tg-cloud:r0001")),
+      null,
+    );
+    assert.match(await page.locator("#toast").textContent(), /Добавление отменено/);
+
+    await page.locator("#add-button").click();
+    await waitOpen(page, "after-dialog");
+    assert.equal(
+      await page.locator("#after-title").textContent(),
+      "Отказ №1 записан",
+    );
+  } finally {
+    await context.close();
+  }
+});
+
+test("отказ, ставший положительным, убирается из журнала", async () => {
+  const { context, page } = await openPage();
+  try {
+    await seedRecords(page, 3);
+    await page.locator("#journal-button").click();
+    await waitOpen(page, "journal-dialog");
+    assert.equal(await page.locator(".journal-item").count(), 3);
+    assert.match(
+      await page.locator("#journal-summary").textContent(),
+      /3 записи/,
+    );
+
+    await page.locator('button[data-remove-slot="2"]').click();
+    await waitOpen(page, "remove-dialog");
+    assert.match(
+      await page.locator("#remove-detail").textContent(),
+      /Запись №2/,
+    );
+    await page.locator("#confirm-remove").click();
+    await waitClosed(page, "remove-dialog");
+    await waitClosed(page, "journal-dialog");
+
+    assert.equal(await page.locator("#total").textContent(), "2");
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("tg-cloud:r0002")),
+      null,
+    );
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector("#app:not([hidden])");
+    assert.equal(await page.locator("#total").textContent(), "2");
+
+    await page.locator("#add-button").click();
+    await waitOpen(page, "after-dialog");
+    assert.equal(
+      await page.locator("#after-title").textContent(),
+      "Отказ №3 записан",
+    );
+    assert.equal(await page.locator("#total").textContent(), "3");
+    await skipAfterDialog(page);
+    assert.notEqual(
+      await page.evaluate(() => localStorage.getItem("tg-cloud:r0002")),
+      null,
+    );
+  } finally {
+    await context.close();
+  }
+});
+
 test("десятый отказ показывает поздравление", async () => {
   const { context, page } = await openPage();
   try {

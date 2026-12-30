@@ -20,7 +20,8 @@ export function hasCloudStorage(webApp) {
     storage &&
       typeof storage.getKeys === "function" &&
       typeof storage.getItems === "function" &&
-      typeof storage.setItem === "function",
+      typeof storage.setItem === "function" &&
+      typeof storage.removeItem === "function",
   );
 }
 
