@@ -1,0 +1,14 @@
+{
+  "name": "1000-otkazov-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Статический Telegram Mini App «1000 отказов»",
+  "scripts": {
+    "test": "node tests/domain.test.mjs && node tests/storage.test.mjs",
+    "test:ui": "node tests/ui.test.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

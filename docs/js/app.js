@@ -1,0 +1,468 @@
+import {
+  GOAL,
+  MAX_NOTE_LENGTH,
+  buildCsv,
+  confirmationFor,
+  countCharacters,
+  exportFilename,
+  shareText,
+  statsFor,
+  validateNote,
+} from "./domain.js";
+import {
+  CloudRecordStore,
+  CloudStoreError,
+  GoalReachedError,
+  NoteValidationError,
+} from "./cloud-store.js";
+import {
+  hasCloudStorage,
+  isInsideTelegram,
+  openTelegramShare,
+  setupTelegram,
+} from "./telegram.js";
+
+const byId = (id) => document.getElementById(id);
+const webApp = window.Telegram?.WebApp;
+
+const elements = {
+  boot: byId("boot"),
+  bootSpinner: byId("boot-spinner"),
+  bootTitle: byId("boot-title"),
+  bootText: byId("boot-text"),
+  retryButton: byId("retry-button"),
+  app: byId("app"),
+  total: byId("total"),
+  statusLabel: byId("status-label"),
+  progress: byId("progress"),
+  progressFill: byId("progress-fill"),
+  remaining: byId("remaining"),
+  nextMilestone: byId("next-milestone"),
+  addButton: byId("add-button"),
+  addLabel: byId("add-label"),
+  statsButton: byId("stats-button"),
+  shareButton: byId("share-button"),
+  csvButton: byId("csv-button"),
+  afterDialog: byId("after-dialog"),
+  celebration: byId("celebration"),
+  celebrationKicker: byId("celebration-kicker"),
+  celebrationText: byId("celebration-text"),
+  afterEyebrow: byId("after-eyebrow"),
+  afterTitle: byId("after-title"),
+  afterDetail: byId("after-detail"),
+  noteForm: byId("note-form"),
+  noteInput: byId("note-input"),
+  noteCount: byId("note-count"),
+  noteError: byId("note-error"),
+  noteSave: byId("note-save"),
+  noteSkip: byId("note-skip"),
+  statsDialog: byId("stats-dialog"),
+  statTotal: byId("stat-total"),
+  statRemaining: byId("stat-remaining"),
+  statNext: byId("stat-next"),
+  statNote: byId("stat-note"),
+  csvDialog: byId("csv-dialog"),
+  csvSummary: byId("csv-summary"),
+  downloadCsv: byId("download-csv"),
+  copyCsv: byId("copy-csv"),
+  csvFeedback: byId("csv-feedback"),
+  csvFallback: byId("csv-fallback"),
+  toast: byId("toast"),
+};
+
+let store = null;
+let adding = false;
+let savingNote = false;
+let currentAfterRecord = null;
+let toastTimer = null;
+
+setupTelegram(webApp);
+wireEvents();
+boot();
+
+async function boot() {
+  if (!isInsideTelegram(webApp)) {
+    showBootMessage(
+      "Открой через Telegram",
+      "Этот мини-экран работает внутри Telegram. Открой бота и нажми кнопку «1000 отказов».",
+    );
+    return;
+  }
+  if (!hasCloudStorage(webApp)) {
+    showBootMessage(
+      "Нужно обновить Telegram",
+      "В этой версии Telegram ещё нет CloudStorage. Обнови приложение и попробуй снова.",
+    );
+    return;
+  }
+
+  try {
+    store = new CloudRecordStore(webApp.CloudStorage);
+    await store.load();
+    elements.boot.hidden = true;
+    elements.app.hidden = false;
+    render();
+  } catch (error) {
+    console.error(error);
+    elements.bootSpinner.hidden = true;
+    elements.bootTitle.textContent = "Не удалось загрузить записи";
+    elements.bootText.textContent =
+      error instanceof CloudStoreError && error.message.includes("Повреждена")
+        ? `${error.message} Файл в облаке не изменён.`
+        : "Проверь соединение с Telegram и попробуй ещё раз.";
+    elements.retryButton.hidden = false;
+  }
+}
+
+function showBootMessage(title, text) {
+  elements.bootSpinner.hidden = true;
+  elements.bootTitle.textContent = title;
+  elements.bootText.textContent = text;
+  elements.retryButton.hidden = true;
+}
+
+function wireEvents() {
+  elements.retryButton.addEventListener("click", () => window.location.reload());
+  elements.addButton.addEventListener("click", handleAdd);
+  elements.statsButton.addEventListener("click", openStats);
+  elements.shareButton.addEventListener("click", handleShare);
+  elements.csvButton.addEventListener("click", openCsvDialog);
+  elements.noteInput.addEventListener("input", handleNoteInput);
+  elements.noteForm.addEventListener("submit", handleNoteSubmit);
+  elements.noteSkip.addEventListener("click", () => closeAfterDialog());
+  elements.downloadCsv.addEventListener("click", handleDownloadCsv);
+  elements.copyCsv.addEventListener("click", handleCopyCsv);
+
+  for (const button of document.querySelectorAll("[data-close]")) {
+    button.addEventListener("click", () => {
+      const dialog = button.closest("dialog");
+      if (dialog === elements.afterDialog && savingNote) {
+        return;
+      }
+      dialog?.close();
+    });
+  }
+
+  for (const dialog of document.querySelectorAll("dialog.sheet")) {
+    dialog.addEventListener("click", (event) => {
+      if (event.target !== dialog) {
+        return;
+      }
+      if (dialog === elements.afterDialog && savingNote) {
+        return;
+      }
+      const bounds = dialog.getBoundingClientRect();
+      const outside =
+        event.clientX < bounds.left ||
+        event.clientX > bounds.right ||
+        event.clientY < bounds.top ||
+        event.clientY > bounds.bottom;
+      if (outside) {
+        dialog.close();
+      }
+    });
+  }
+
+  elements.afterDialog.addEventListener("cancel", (event) => {
+    if (savingNote) {
+      event.preventDefault();
+    }
+  });
+  elements.afterDialog.addEventListener("close", () => {
+    currentAfterRecord = null;
+    resetAfterDialog();
+  });
+  elements.csvDialog.addEventListener("close", () => {
+    elements.csvFallback.hidden = true;
+    elements.csvFallback.value = "";
+    elements.csvFeedback.textContent = "";
+  });
+}
+
+function render() {
+  if (!store) {
+    return;
+  }
+  const total = store.total;
+  const stats = statsFor(total);
+
+  elements.total.textContent = String(total);
+  elements.progressFill.style.width = `${Math.min(100, (total / GOAL) * 100)}%`;
+  elements.progress.setAttribute("aria-valuenow", String(total));
+  elements.statusLabel.textContent = stats.complete ? "Цель достигнута" : "В пути";
+  elements.statusLabel.classList.toggle("is-complete", stats.complete);
+  elements.remaining.textContent = stats.complete
+    ? "Цель 1000 достигнута"
+    : `До цели: ${stats.remaining}`;
+  elements.nextMilestone.textContent = stats.nextMilestone
+    ? `Следующая отметка: ${stats.nextMilestone}`
+    : "1000 из 1000";
+
+  elements.addButton.disabled = stats.complete || adding;
+  elements.addButton.setAttribute("aria-busy", String(adding));
+  elements.addLabel.textContent = stats.complete
+    ? "Цель достигнута"
+    : adding
+      ? "Сохраняю…"
+      : "Добавить отказ";
+}
+
+async function handleAdd() {
+  if (!store || adding || store.total >= GOAL) {
+    return;
+  }
+  adding = true;
+  render();
+  let addedRecord = null;
+  try {
+    addedRecord = await store.add();
+    pulseHaptic("light");
+  } catch (error) {
+    console.error(error);
+    if (error instanceof GoalReachedError) {
+      showToast("Цель 1000 уже достигнута.");
+    } else {
+      showToast("Не удалось сохранить отказ. Проверь соединение и попробуй ещё раз.");
+    }
+  } finally {
+    adding = false;
+    render();
+  }
+  if (addedRecord) {
+    openAfterDialog(addedRecord);
+  }
+}
+
+function openAfterDialog(record) {
+  currentAfterRecord = record;
+  const copy = confirmationFor(record.n);
+  elements.afterEyebrow.textContent = copy.eyebrow;
+  elements.afterTitle.textContent = copy.title;
+  elements.afterDetail.textContent = copy.detail;
+  elements.afterDetail.hidden = copy.detail === "";
+
+  if (copy.milestone) {
+    elements.celebration.className =
+      copy.milestone.kind === "goal"
+        ? "celebration celebration--goal"
+        : "celebration";
+    elements.celebrationKicker.textContent = copy.milestone.kicker;
+    elements.celebrationText.textContent = copy.milestone.text;
+    elements.celebration.hidden = false;
+    pulseHaptic("success");
+  } else {
+    elements.celebration.hidden = true;
+  }
+
+  resetAfterDialog();
+  showDialog(elements.afterDialog);
+}
+
+function resetAfterDialog() {
+  savingNote = false;
+  elements.noteInput.value = "";
+  elements.noteInput.disabled = false;
+  elements.noteInput.removeAttribute("aria-invalid");
+  elements.noteError.textContent = "";
+  elements.noteError.hidden = true;
+  elements.noteCount.classList.remove("is-over");
+  elements.noteCount.textContent = `0 / ${MAX_NOTE_LENGTH}`;
+  elements.noteSave.disabled = false;
+  elements.noteSkip.disabled = false;
+  elements.noteSave.textContent = "Сохранить обстоятельства";
+}
+
+function closeAfterDialog() {
+  if (!savingNote) {
+    elements.afterDialog.close();
+  }
+}
+
+function handleNoteInput() {
+  const length = countCharacters(elements.noteInput.value);
+  elements.noteCount.textContent = `${length} / ${MAX_NOTE_LENGTH}`;
+  elements.noteCount.classList.toggle("is-over", length > MAX_NOTE_LENGTH);
+  elements.noteError.hidden = true;
+  elements.noteInput.removeAttribute("aria-invalid");
+}
+
+async function handleNoteSubmit(event) {
+  event.preventDefault();
+  if (!store || !currentAfterRecord || savingNote) {
+    return;
+  }
+
+  const record = currentAfterRecord;
+  const validation = validateNote(record, elements.noteInput.value);
+  if (!validation.ok) {
+    showNoteError(validation.message);
+    return;
+  }
+
+  savingNote = true;
+  elements.noteSave.disabled = true;
+  elements.noteSkip.disabled = true;
+  elements.noteSave.textContent = "Сохраняю…";
+  elements.noteError.hidden = true;
+
+  try {
+    await store.saveNote(record.n, validation.text);
+    savingNote = false;
+    elements.afterDialog.close();
+    showToast(`Обстоятельства для отказа №${record.n} сохранены.`);
+  } catch (error) {
+    console.error(error);
+    savingNote = false;
+    showNoteError(
+      error instanceof NoteValidationError
+        ? error.message
+        : "Не удалось сохранить обстоятельства. Проверь соединение и попробуй ещё раз.",
+    );
+  } finally {
+    if (elements.afterDialog.open) {
+      savingNote = false;
+      elements.noteSave.disabled = false;
+      elements.noteSkip.disabled = false;
+      elements.noteSave.textContent = "Сохранить обстоятельства";
+    }
+  }
+}
+
+function showNoteError(message) {
+  elements.noteError.textContent = message;
+  elements.noteError.hidden = false;
+  elements.noteInput.setAttribute("aria-invalid", "true");
+  elements.noteInput.focus();
+}
+
+function openStats() {
+  if (!store) {
+    return;
+  }
+  const stats = statsFor(store.total);
+  elements.statTotal.textContent = String(stats.total);
+  elements.statRemaining.textContent = String(stats.remaining);
+  elements.statNext.textContent = stats.nextMilestone
+    ? String(stats.nextMilestone)
+    : "—";
+  elements.statNote.textContent = stats.complete
+    ? "Цель 1000 достигнута. Можно выгрузить записи в CSV и поделиться результатом."
+    : "Каждый десятый отказ — маленькая отметка. На 1000 — финиш.";
+  showDialog(elements.statsDialog);
+}
+
+function handleShare() {
+  if (!store) {
+    return;
+  }
+  openTelegramShare(webApp, shareText(store.total));
+}
+
+let csvText = "";
+
+function openCsvDialog() {
+  if (!store) {
+    return;
+  }
+  csvText = buildCsv(store.snapshot);
+  const count = store.total;
+  elements.csvSummary.textContent =
+    count === 0
+      ? "Записей пока нет — файл будет только с заголовком."
+      : `В файле ${count} ${recordWord(count)}.`;
+  elements.csvFeedback.textContent = "";
+  elements.csvFallback.hidden = true;
+  elements.csvFallback.value = "";
+  showDialog(elements.csvDialog);
+}
+
+function handleDownloadCsv() {
+  if (!store) {
+    return;
+  }
+  csvText = buildCsv(store.snapshot);
+  try {
+    const blob = new Blob([csvText], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = exportFilename();
+    link.rel = "noopener";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+    elements.csvFeedback.textContent =
+      "Файл готов. Если скачивание не началось, нажми «Скопировать CSV».";
+  } catch (error) {
+    console.error(error);
+    elements.csvFeedback.textContent =
+      "Не удалось запустить скачивание. Нажми «Скопировать CSV».";
+  }
+}
+
+async function handleCopyCsv() {
+  if (!store) {
+    return;
+  }
+  csvText = buildCsv(store.snapshot);
+  try {
+    if (!navigator.clipboard?.writeText) {
+      throw new Error("Clipboard API недоступен.");
+    }
+    await navigator.clipboard.writeText(csvText);
+    elements.csvFallback.hidden = true;
+    elements.csvFeedback.textContent = "CSV скопирован в буфер обмена.";
+  } catch (error) {
+    console.error(error);
+    elements.csvFallback.value = csvText;
+    elements.csvFallback.hidden = false;
+    elements.csvFallback.focus();
+    elements.csvFallback.select();
+    elements.csvFeedback.textContent =
+      "Автоматически скопировать не получилось. Выдели текст ниже и скопируй вручную.";
+  }
+}
+
+function recordWord(count) {
+  const rule = new Intl.PluralRules("ru-RU").select(count);
+  if (rule === "one") {
+    return "запись";
+  }
+  if (rule === "few") {
+    return "записи";
+  }
+  return "записей";
+}
+
+function showDialog(dialog) {
+  if (dialog.open) {
+    return;
+  }
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
+}
+
+function showToast(message) {
+  window.clearTimeout(toastTimer);
+  elements.toast.textContent = message;
+  elements.toast.classList.add("is-visible");
+  toastTimer = window.setTimeout(() => {
+    elements.toast.classList.remove("is-visible");
+  }, 3800);
+}
+
+function pulseHaptic(kind) {
+  try {
+    if (kind === "success") {
+      webApp?.HapticFeedback?.notificationOccurred?.("success");
+    } else {
+      webApp?.HapticFeedback?.impactOccurred?.(kind);
+    }
+  } catch {
+    // Необязательная вибрация: без неё всё работает.
+  }
+}
