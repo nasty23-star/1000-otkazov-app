@@ -27,10 +27,6 @@
       }
       listeners.get(name).push(callback);
     },
-    openTelegramLink(url) {
-      window.__openedLinks = window.__openedLinks || [];
-      window.__openedLinks.push(url);
-    },
     HapticFeedback: {
       impactOccurred() {},
       notificationOccurred() {},

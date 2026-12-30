@@ -85,13 +85,6 @@ export function confirmationFor(number) {
   };
 }
 
-export function shareText(total) {
-  if (total >= GOAL) {
-    return `Мой путь к 1000 отказов: ${GOAL} из 1000 — цель достигнута.`;
-  }
-  return `Мой путь к 1000 отказов: ${total} из 1000.`;
-}
-
 export function createRecord(number, now = new Date()) {
   return {
     n: number,
@@ -151,6 +144,68 @@ export function formatMoscow(isoString) {
 export function exportFilename(now = new Date()) {
   const { year, month, day } = moscowParts(now);
   return `1000-otkazov-${year}-${month}-${day}.csv`;
+}
+
+function mondayKey(date) {
+  const { year, month, day } = moscowParts(date);
+  const calendarDate = new Date(
+    Date.UTC(Number(year), Number(month) - 1, Number(day)),
+  );
+  const daysSinceMonday = (calendarDate.getUTCDay() + 6) % 7;
+  calendarDate.setUTCDate(calendarDate.getUTCDate() - daysSinceMonday);
+  return calendarDate.toISOString().slice(0, 10);
+}
+
+function shortDate(date) {
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  return `${day}.${month}`;
+}
+
+export function weeklyActivity(records, now = new Date(), weeks = 8) {
+  const currentMonday = mondayKey(now);
+  const startKeys = [];
+  for (let offset = weeks - 1; offset >= 0; offset -= 1) {
+    const start = new Date(`${currentMonday}T00:00:00.000Z`);
+    start.setUTCDate(start.getUTCDate() - offset * 7);
+    startKeys.push(start.toISOString().slice(0, 10));
+  }
+
+  const counts = new Map(startKeys.map((key) => [key, 0]));
+  for (const record of records) {
+    const key = mondayKey(new Date(record.at));
+    if (counts.has(key)) {
+      counts.set(key, counts.get(key) + 1);
+    }
+  }
+
+  return startKeys.map((key, index) => ({
+    key,
+    label: shortDate(new Date(`${key}T00:00:00.000Z`)),
+    count: counts.get(key),
+    isCurrent: index === startKeys.length - 1,
+  }));
+}
+
+export function activityStats(records, now = new Date()) {
+  const weekly = weeklyActivity(records, now);
+  const since = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  const until = now.getTime();
+  const last7Days = records.filter((record) => {
+    const recordedAt = new Date(record.at).getTime();
+    return recordedAt >= since && recordedAt <= until;
+  }).length;
+
+  return {
+    weekly,
+    weeklyTotal: weekly.reduce((sum, week) => sum + week.count, 0),
+    last7Days,
+    withNotes: records.filter(
+      (record) =>
+        typeof record.note === "string" && record.note.trim() !== "",
+    ).length,
+    total: records.length,
+  };
 }
 
 function escapeCsvValue(value) {

@@ -7,8 +7,8 @@ import {
   exportFilename,
   formatMoscow,
   orderedRecords,
-  shareText,
   statsFor,
+  activityStats,
   validateNote,
 } from "./domain.js";
 import {
@@ -20,7 +20,6 @@ import {
 import {
   hasCloudStorage,
   isInsideTelegram,
-  openTelegramShare,
   setupTelegram,
 } from "./telegram.js";
 
@@ -43,7 +42,6 @@ const elements = {
   addButton: byId("add-button"),
   addLabel: byId("add-label"),
   statsButton: byId("stats-button"),
-  shareButton: byId("share-button"),
   journalButton: byId("journal-button"),
   csvButton: byId("csv-button"),
   afterDialog: byId("after-dialog"),
@@ -62,9 +60,14 @@ const elements = {
   undoAdd: byId("undo-add"),
   undoAddLabel: byId("undo-add-label"),
   statsDialog: byId("stats-dialog"),
-  statTotal: byId("stat-total"),
-  statRemaining: byId("stat-remaining"),
-  statNext: byId("stat-next"),
+  rhythmCard: byId("rhythm-card"),
+  rhythmCaption: byId("rhythm-caption"),
+  statWeeklyTotal: byId("stat-weekly-total"),
+  statChart: byId("stat-chart"),
+  statEmpty: byId("stat-empty"),
+  statGrid: byId("stat-grid"),
+  statLastSeven: byId("stat-last-seven"),
+  statWithNotes: byId("stat-with-notes"),
   statNote: byId("stat-note"),
   journalDialog: byId("journal-dialog"),
   journalSummary: byId("journal-summary"),
@@ -143,7 +146,6 @@ function wireEvents() {
   elements.retryButton.addEventListener("click", () => window.location.reload());
   elements.addButton.addEventListener("click", handleAdd);
   elements.statsButton.addEventListener("click", openStats);
-  elements.shareButton.addEventListener("click", handleShare);
   elements.journalButton.addEventListener("click", openJournal);
   elements.csvButton.addEventListener("click", openCsvDialog);
   elements.noteInput.addEventListener("input", handleNoteInput);
@@ -434,16 +436,61 @@ function openStats() {
   if (!store) {
     return;
   }
-  const stats = statsFor(store.total);
-  elements.statTotal.textContent = String(stats.total);
-  elements.statRemaining.textContent = String(stats.remaining);
-  elements.statNext.textContent = stats.nextMilestone
-    ? String(stats.nextMilestone)
-    : "—";
-  elements.statNote.textContent = stats.complete
-    ? "Цель 1000 достигнута. Можно выгрузить записи в CSV и поделиться результатом."
-    : "Каждый десятый отказ — маленькая отметка. На 1000 — финиш.";
+  const stats = activityStats(store.snapshot);
+  const hasRecords = stats.total > 0;
+
+  elements.rhythmCard.hidden = !hasRecords;
+  elements.statGrid.hidden = !hasRecords;
+  elements.statEmpty.hidden = hasRecords;
+  elements.statNote.hidden = !hasRecords;
+
+  if (hasRecords) {
+    elements.statWeeklyTotal.textContent = String(stats.weeklyTotal);
+    elements.statLastSeven.textContent = String(stats.last7Days);
+    elements.statWithNotes.textContent =
+      `${stats.withNotes} из ${stats.total}`;
+    renderRhythmChart(stats.weekly);
+    elements.statNote.textContent =
+      stats.weeklyTotal === 0
+        ? "За последние 8 недель записей нет — общий счёт остался прежним."
+        : "Каждый столбик — календарная неделя, последний — текущая.";
+  }
   showDialog(elements.statsDialog);
+}
+
+function renderRhythmChart(weeks) {
+  elements.statChart.replaceChildren();
+  const max = Math.max(1, ...weeks.map((week) => week.count));
+
+  for (const week of weeks) {
+    const column = document.createElement("div");
+    column.className = `rhythm-column${week.isCurrent ? " is-current" : ""}`;
+
+    const value = document.createElement("span");
+    value.className = "rhythm-value";
+    value.textContent = String(week.count);
+
+    const track = document.createElement("div");
+    track.className = "rhythm-track";
+    const fill = document.createElement("div");
+    fill.className = "rhythm-fill";
+    if (week.count > 0) {
+      fill.style.height = `${Math.max(10, (week.count / max) * 100)}%`;
+    }
+    track.append(fill);
+
+    const label = document.createElement("span");
+    label.className = "rhythm-label";
+    label.textContent = week.label;
+
+    column.append(value, track, label);
+    elements.statChart.append(column);
+  }
+
+  elements.statChart.setAttribute(
+    "aria-label",
+    `Отказы по неделям: ${weeks.map((week) => `${week.label} — ${week.count}`).join(", ")}`,
+  );
 }
 
 function openJournal() {
@@ -563,13 +610,6 @@ async function handleConfirmRemove() {
       "Не удалось убрать отказ. Проверь соединение и попробуй ещё раз.";
     elements.removeError.hidden = false;
   }
-}
-
-function handleShare() {
-  if (!store) {
-    return;
-  }
-  openTelegramShare(webApp, shareText(store.total));
 }
 
 let csvText = "";

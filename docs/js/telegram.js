@@ -1,5 +1,3 @@
-import { APP_URL } from "./config.js";
-
 const HEADER_COLOR = {
   light: "#0B3B78",
   dark: "#061B32",
@@ -59,15 +57,4 @@ export function setupTelegram(webApp) {
   }
 
   webApp.onEvent?.("themeChanged", () => applyTheme(webApp));
-}
-
-export function openTelegramShare(webApp, text) {
-  const shareUrl = new URL("https://t.me/share/url");
-  shareUrl.searchParams.set("url", APP_URL);
-  shareUrl.searchParams.set("text", text);
-  if (typeof webApp?.openTelegramLink === "function") {
-    webApp.openTelegramLink(shareUrl.toString());
-  } else {
-    window.open(shareUrl.toString(), "_blank", "noopener,noreferrer");
-  }
 }

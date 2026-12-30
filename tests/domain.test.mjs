@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   MAX_NOTE_LENGTH,
+  activityStats,
   buildCsv,
   confirmationFor,
   countCharacters,
@@ -11,9 +12,9 @@ import {
   formatMoscow,
   milestoneFor,
   nextMilestone,
-  shareText,
   statsFor,
   validateNote,
+  weeklyActivity,
 } from "../docs/js/domain.js";
 
 test("счётчик и следующая отметка считаются по границам", () => {
@@ -75,17 +76,6 @@ test("подтверждение показывает номер, остаток
   assert.equal(goal.milestone.kind, "goal");
 });
 
-test("текст для пересылки содержит счёт из 1000", () => {
-  assert.equal(
-    shareText(17),
-    "Мой путь к 1000 отказов: 17 из 1000.",
-  );
-  assert.equal(
-    shareText(1000),
-    "Мой путь к 1000 отказов: 1000 из 1000 — цель достигнута.",
-  );
-});
-
 test("обстоятельства проверяются без обрезки текста", () => {
   const record = createRecord(1, new Date("2026-12-30T07:05:00Z"));
 
@@ -118,6 +108,66 @@ test("московское время и имя файла не зависят �
     exportFilename(new Date("2026-12-30T21:30:05Z")),
     "1000-otkazov-2026-12-31.csv",
   );
+});
+
+test("статистика показывает ритм по московским календарным неделям", () => {
+  const now = new Date("2026-12-30T12:00:00.000Z");
+  const records = [
+    {
+      n: 1,
+      at: "2026-11-01T09:00:00.000Z",
+      note: "старая запись",
+    },
+    {
+      n: 2,
+      at: "2026-12-21T09:00:00.000Z",
+      note: null,
+    },
+    {
+      n: 3,
+      at: "2026-12-27T22:30:00.000Z",
+      note: "уже понедельник по Москве",
+    },
+    {
+      n: 4,
+      at: "2026-12-30T09:00:00.000Z",
+      note: null,
+    },
+  ];
+
+  const weekly = weeklyActivity(records, now);
+  assert.equal(weekly.length, 8);
+  assert.deepEqual(
+    weekly.map((week) => [week.label, week.count, week.isCurrent]),
+    [
+      ["09.11", 0, false],
+      ["16.11", 0, false],
+      ["23.11", 0, false],
+      ["30.11", 0, false],
+      ["07.12", 0, false],
+      ["14.12", 0, false],
+      ["21.12", 1, false],
+      ["28.12", 2, true],
+    ],
+  );
+
+  const stats = activityStats(records, now);
+  assert.equal(stats.weeklyTotal, 3);
+  assert.equal(stats.last7Days, 2);
+  assert.equal(stats.withNotes, 2);
+  assert.equal(stats.total, 4);
+});
+
+test("пустая статистика возвращает восемь нулевых недель", () => {
+  const now = new Date("2026-12-30T12:00:00.000Z");
+  const stats = activityStats([], now);
+
+  assert.equal(stats.weekly.length, 8);
+  assert.equal(stats.weeklyTotal, 0);
+  assert.equal(stats.last7Days, 0);
+  assert.equal(stats.withNotes, 0);
+  assert.equal(stats.total, 0);
+  assert.equal(stats.weekly.at(-1).isCurrent, true);
 });
 
 test("CSV сортирует записи, добавляет BOM и экранирует поля", () => {

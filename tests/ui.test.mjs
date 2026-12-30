@@ -9,7 +9,6 @@ import { chromium } from "@playwright/test";
 
 const ROOT = fileURLToPath(new URL("../docs", import.meta.url));
 const MOCK_SCRIPT = fileURLToPath(new URL("./mock-telegram.js", import.meta.url));
-const APP_URL = "https://nasty23-star.github.io/1000-otkazov-app/";
 
 const MIME = {
   ".css": "text/css; charset=utf-8",
@@ -132,6 +131,8 @@ test("отказ, обстоятельства, перезапуск и стат
       await page.evaluate(() => document.documentElement.dataset.theme),
       "light",
     );
+    assert.equal(await page.locator("#share-button").count(), 0);
+    assert.equal(await page.locator(".topbar__tag").count(), 0);
 
     await page.locator("#add-button").click();
     await waitOpen(page, "after-dialog");
@@ -164,9 +165,14 @@ test("отказ, обстоятельства, перезапуск и стат
 
     await page.locator("#stats-button").click();
     await waitOpen(page, "stats-dialog");
-    assert.equal(await page.locator("#stat-total").textContent(), "1");
-    assert.equal(await page.locator("#stat-remaining").textContent(), "999");
-    assert.equal(await page.locator("#stat-next").textContent(), "10");
+    assert.equal(await page.locator("#stat-weekly-total").textContent(), "1");
+    assert.equal(await page.locator("#stat-last-seven").textContent(), "1");
+    assert.equal(await page.locator("#stat-with-notes").textContent(), "1 из 1");
+    assert.equal(await page.locator(".rhythm-column").count(), 8);
+    assert.equal(
+      await page.locator(".rhythm-column").last().getAttribute("class"),
+      "rhythm-column is-current",
+    );
     await page.locator("#stats-dialog [data-close]").click();
     await waitClosed(page, "stats-dialog");
 
@@ -184,7 +190,7 @@ test("отказ, обстоятельства, перезапуск и стат
   }
 });
 
-test("CSV скачивается, а «Поделиться» открывает пересылку", async () => {
+test("CSV скачивается", async () => {
   const { context, page } = await openPage();
   try {
     const note = 'Сказали "нет"; пауза\nпотом ушёл';
@@ -215,12 +221,6 @@ test("CSV скачивается, а «Поделиться» открывает
 
     await page.locator("#csv-dialog [data-close]").click();
     await waitClosed(page, "csv-dialog");
-    await page.locator("#share-button").click();
-    const opened = await page.evaluate(() => window.__openedLinks.at(-1));
-    const shared = new URL(opened);
-    assert.equal(shared.hostname, "t.me");
-    assert.equal(shared.searchParams.get("url"), APP_URL);
-    assert.equal(shared.searchParams.get("text"), "Мой путь к 1000 отказов: 1 из 1000.");
   } finally {
     await context.close();
   }
